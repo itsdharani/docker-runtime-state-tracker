@@ -1,15 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import pool from "@/lib/db";
-import { currentAdmin } from "@/lib/auth";
 
 export async function GET() {
-  if (!await currentAdmin()) return NextResponse.json({ error: "Administrator role required" }, { status: 403 });
   const result = await pool.query("SELECT source_id,project_name,compose_file,created_at FROM compose_source ORDER BY project_name,compose_file");
   return NextResponse.json(result.rows);
 }
 
 export async function POST(request: NextRequest) {
-  if (!await currentAdmin()) return NextResponse.json({ error: "Administrator role required" }, { status: 403 });
   const body = await request.json();
   const project = typeof body.project_name === "string" ? body.project_name.trim() : "";
   const filename = typeof body.compose_file === "string" ? body.compose_file.trim() : "";
@@ -21,7 +18,6 @@ export async function POST(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
-  if (!await currentAdmin()) return NextResponse.json({ error: "Administrator role required" }, { status: 403 });
   const body = await request.json();
   const id = Number(body.source_id);
   if (!Number.isInteger(id) || id < 1) return NextResponse.json({ error: "Invalid source ID" }, { status: 400 });

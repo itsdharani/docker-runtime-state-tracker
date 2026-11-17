@@ -59,7 +59,6 @@ The file points PostgreSQL at the existing native database and uses its current 
 | Variable | Purpose |
 | --- | --- |
 | `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` | PostgreSQL connection for collector and dashboard |
-| `AUTH_SECRET` | Random signing secret of at least 32 characters for dashboard sessions |
 | `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD` | Neo4j connection for sync and server-side dashboard APIs |
 | `COMPOSE_FILE` | Registered Compose file when no labeled Compose containers are available (project ID defaults to `GRAPH_PROJECT_NAME`) |
 | `COMPOSE_PATHS` | Optional path-separated registered files; prefix entries with `project-name=` to set each project ID |
@@ -86,7 +85,7 @@ psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -f db/indexes.sql
 
 For an existing database, back it up before applying `db/migrations/001_remove_mongo_ref.sql` once to `runtime_tracker`. It drops only the Mongo-specific reference column and rebuilds the event history view; it preserves event rows and all other data. Never initialize the schema on an existing populated database.
 
-Apply `db/migrations/002_project_identity_and_history.sql` and `db/migrations/003_compose_source_registry.sql` to an existing project database after backing it up. They add project-scoped service identity, preserve rows while changing service deletion to RESTRICT, retain event history, refresh the runtime view, and create the admin-managed Compose source registry. The migrations are transactional and safe to rerun. Apply `db/triggers.sql` afterward to install the `destroy/oom → removed/dead` status transitions. A fresh database receives these definitions directly from `db/schema.sql`, `db/views.sql`, and `db/triggers.sql`.
+Apply `db/migrations/002_project_identity_and_history.sql` and `db/migrations/003_compose_source_registry.sql` to an existing project database after backing it up. They add project-scoped service identity, preserve rows while changing service deletion to RESTRICT, retain event history, refresh the runtime view, and create the Compose source registry. The migrations are transactional and safe to rerun. Apply `db/triggers.sql` afterward to install the `destroy/oom → removed/dead` status transitions. A fresh database receives these definitions directly from `db/schema.sql`, `db/views.sql`, and `db/triggers.sql`.
 
 ## Run the collector
 
@@ -119,17 +118,9 @@ npm ci
 npm run dev
 ```
 
-Open <http://localhost:3000> and sign in. The dashboard provides Overview, Dependency Graph, Containers, Event History, and Impact Analysis. Graph data and traversal queries use Neo4j through server routes. For a live traversal, use `/api/dependencies/query?id=<project>:<service>&kind=direct` (supported kinds: `direct`, `dependents`, `transitive`, `impact`).
+Open <http://localhost:3000>. The dashboard provides Overview, Dependency Graph, Containers, Event History, and Impact Analysis. Graph data and traversal queries use Neo4j through server routes. For a live traversal, use `/api/dependencies/query?id=<project>:<service>&kind=direct` (supported kinds: `direct`, `dependents`, `transitive`, `impact`).
 
-Create the first administrator once using the dashboard environment and PostgreSQL connection:
-
-```sh
-cd dashboard
-node scripts/create-user.mjs admin ADMIN
-npm run dev
-```
-
-The command prompts for a password and stores a scrypt hash. Sign in at `/login`; user administration is available to admins at `/users`, including role changes and account removal. Discovery settings at `/settings` let admins register absolute Compose file paths in PostgreSQL; the collector syncs these at startup. All dashboard APIs require the signed `runtime_session` cookie, and admin APIs verify the current database role. Set `AUTH_SECRET` to a private random value of at least 32 characters.
+The dashboard opens directly without login. Discovery settings at `/settings` let you register absolute Compose file paths in PostgreSQL; the collector syncs these at startup.
 
 The dashboard container list is backed by PostgreSQL's current status view. The dependency page remains the declared Compose graph; standalone containers have unknown dependencies unless they are explicitly represented in Compose.
 

@@ -4,7 +4,7 @@
 
 Docker environments accumulate containers, replicas, and Compose projects. A list of current containers does not show lifecycle history or explain which logical services depend on one another. This project collects Docker runtime state and events, reads declared Compose `depends_on` relationships, and presents status and potential downstream impact through a web dashboard.
 
-The system covers container discovery, lifecycle status/history, project-aware Compose service identity, declared dependency discovery, graph traversal, and viewer/admin access. It does not infer dependencies from network membership, container names, or observed event order. Impact means graph reachability and does not guarantee an outage will propagate.
+The system covers container discovery, lifecycle status/history, project-aware Compose service identity, declared dependency discovery, and graph traversal. It does not infer dependencies from network membership, container names, or observed event order. Impact means graph reachability and does not guarantee an outage will propagate.
 
 ## Functional requirements
 
@@ -12,9 +12,9 @@ The system covers container discovery, lifecycle status/history, project-aware C
 2. Store lifecycle events and preserve rows when Docker removes a container.
 3. Discover Compose project/service/file metadata from Docker labels.
 4. Read one or more Compose YAML files and synchronize declared `depends_on` edges idempotently.
-5. Register inaccessible Compose paths through the admin dashboard.
+5. Register inaccessible Compose paths through the dashboard settings page.
 6. Display overview, dependency graph, containers, event history, and impact analysis.
-7. Allow administrators to create accounts, change roles, and register Compose sources; viewers receive read-only dashboard access.
+7. Allow users to register Compose sources when Docker labels cannot locate the configuration files.
 
 ## Architecture and database choices
 
@@ -35,7 +35,6 @@ PostgreSQL stores constrained records that benefit from transactions, joins, agg
 
 ```mermaid
 erDiagram
-  APP_USER { int user_id PK string username UK string password_hash string role }
   COMPOSE_SOURCE { int source_id PK string project_name string compose_file UK timestamp created_at }
   SERVICE { int service_id PK string name string compose_project string image string compose_file }
   SERVICE_DEPENDENCY { int service_id PK,FK int depends_on_service_id PK,FK string dependency_type }
@@ -57,14 +56,13 @@ erDiagram
   VOLUME ||--o{ CONTAINER_VOLUME : mounted_by
 ```
 
-The `SERVICE` key is scoped by `(compose_project, name)`. `CONTAINER_EVENT` references use `ON DELETE RESTRICT`; service deletion is also restricted while a container references it, preserving the event trail. `removed` is a valid current state. `COMPOSE_SOURCE` is the admin-managed path registry. Network and volume tables are part of the relational model but are not currently populated by the collector.
+The `SERVICE` key is scoped by `(compose_project, name)`. `CONTAINER_EVENT` references use `ON DELETE RESTRICT`; service deletion is also restricted while a container references it, preserving the event trail. `removed` is a valid current state. `COMPOSE_SOURCE` stores registered Compose paths. Network and volume tables are part of the relational model but are not currently populated by the collector.
 
 ## Relational data dictionary
 
 | Table | Purpose | Important integrity rules |
 | --- | --- | --- |
-| `app_user` | Dashboard account and role | Unique username; password hash and role required; role is `ADMIN` or `VIEWER` |
-| `compose_source` | Admin-registered Compose YAML paths | Primary key, unique path, nonempty project/path checks |
+| `compose_source` | Registered Compose YAML paths | Primary key, unique path, nonempty project/path checks |
 | `service` | Logical service identities | Unique project/name pair |
 | `service_dependency` | Relational dependency relation available for SQL demonstrations | Composite primary key, two service foreign keys, no self-edge check |
 | `container` | Actual Docker container identity and metadata | Full Docker ID primary key; service FK with delete restriction |
@@ -96,27 +94,26 @@ Open `db/demo_queries.cypher` in Neo4j Browser to inspect nodes, relationships, 
 | `/containers` | PostgreSQL | Search/state filters and container event detail panel |
 | `/events` | PostgreSQL | Search/type/date filters, sorting, pagination |
 | `/impact` | Neo4j | Direct/transitive requirements and potential affected services with distance |
-| `/users`, `/settings` | PostgreSQL | Admin-only account/role and Compose-source management |
+| `/settings` | PostgreSQL | Compose-source management |
 
-SQL and Cypher route values are parameterized. Event sort direction is selected from a fixed allowlist, and query filters are validated. Signed HTTP-only sessions use `AUTH_SECRET`; password hashes use Node's scrypt implementation. The first administrator is created by `dashboard/scripts/create-user.mjs`. Admin mutation routes recheck the current role in PostgreSQL; viewer access to `/api/admin/*` is denied.
+SQL and Cypher route values are parameterized. Event sort direction is selected from a fixed allowlist, and query filters are validated. The dashboard is intentionally available without login or role-based access.
 
 ## Testing and observed results
 
 - Python unit tests: 11 passed, covering event-state mapping, Neo4j configuration, Compose independent/dependent services, multiple config-file merging, multiple project label discovery, project-scoped graph IDs, and idempotent `MERGE` query construction.
 - Dashboard `npm run lint`: passed.
-- Dashboard production `npm run build`: passed for all five viewer pages and admin routes.
-- Authentication smoke test: temporary admin and viewer accounts signed in successfully; viewer container read returned HTTP 200, viewer admin settings returned HTTP 403, and admin settings returned HTTP 200. Temporary accounts were deleted afterward.
+- Dashboard production `npm run build`: passed for all five dashboard pages and API routes.
 - PostgreSQL demo query collection: executed against the configured database; the DML and temporary DDL sections rolled back.
 - PostgreSQL destroy/OOM trigger behavior: checked with transaction-scoped event inserts and rolled back.
 - Live Docker lifecycle smoke test ran with a uniquely named BusyBox container. PostgreSQL recorded `create`, `start`, `kill`, `stop`, `die`, and `destroy`; state moved from `running` to `stopped` and then `removed`, with all seven event rows preserved. The first run exposed the `die → dead` mapping issue; it was corrected to `die → stopped` while `kill` and `oom` remain `dead`, then the test passed.
 - With Neo4j online, a standalone BusyBox container appeared as a running `Container` node with zero `INSTANCE_OF` edges; after stop/removal, the graph retained it with `status: removed`, while PostgreSQL retained all seven lifecycle events.
-- Authenticated live API smoke test returned HTTP 200 for Overview, Dependency Graph, Containers, Event History, and Impact Analysis. The real dependency API returned 10 active services; impact returned `api:1` and `frontend:2` for `demo:postgres`.
+- Live API smoke test returned HTTP 200 for Overview, Dependency Graph, Containers, Event History, and Impact Analysis. The real dependency API returned 10 active services; impact returned `api:1` and `frontend:2` for `demo:postgres`.
 
 Capture current dashboard and Neo4j Browser screenshots during the live demonstration and add them here. Query output above was captured from the running Neo4j database; no screenshots are fabricated.
 
 ## Conclusion and future work
 
-The project combines relational runtime history with graph-based declared dependencies and exposes both through a role-protected dashboard. Next steps include live Neo4j end-to-end verification, Docker daemon lifecycle tests, richer visual graph layout, collection of container labels/networks, account password reset, and automated browser tests.
+The project combines relational runtime history with graph-based declared dependencies and exposes both through the dashboard. Next steps include richer visual graph layout, collection of container labels/networks, and automated browser tests.
 
 ## Setup
 
